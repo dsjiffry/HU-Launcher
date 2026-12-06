@@ -475,7 +475,7 @@ public class Home extends Activity implements MediaListener.Listener, Apps.Liste
         LinearLayout row = new LinearLayout(this);
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setGravity(Gravity.BOTTOM);
-        TextClock time = new FitClock(this, 200, android.text.format.DateFormat.is24HourFormat(this) ? 0 : 80);
+        TextClock time = new FitClock(this, 200, android.text.format.DateFormat.is24HourFormat(this) ? 0 : 56); // 56dp: AM/PM label (~36dp) plus its 10dp margin and a little air
         time.setFormat12Hour("h:mm");
         time.setFormat24Hour("HH:mm");
         time.setTextColor(Ui.TEXT);
@@ -491,6 +491,7 @@ public class Home extends Activity implements MediaListener.Listener, Apps.Liste
         ampm.setTextColor(Ui.TEXT_2);
         ampm.setTypeface(Ui.REGULAR);
         ampm.setIncludeFontPadding(false);
+        ampm.setSingleLine(true);
         LinearLayout.LayoutParams apl = Ui.lp(-2, -2);
         apl.leftMargin = Ui.dp(10);
         apl.bottomMargin = Ui.dp(22);
@@ -519,7 +520,7 @@ public class Home extends Activity implements MediaListener.Listener, Apps.Liste
         private final String probeText;
         private final Paint probe = new Paint(Paint.ANTI_ALIAS_FLAG);
 
-        FitClock(Context c, float maxDp, float reserveDp) { this(c, maxDp, reserveDp, "00:00", 0.62f); }
+        FitClock(Context c, float maxDp, float reserveDp) { this(c, maxDp, reserveDp, "88:88", 0.62f); } // widest digits: 10:xx and 20:xx must fit too
 
         FitClock(Context c, float maxDp, float reserveDp, String probeText, float heightShare) {
             super(c);
@@ -537,9 +538,11 @@ public class Home extends Activity implements MediaListener.Listener, Apps.Liste
                 probe.setTypeface(getTypeface());
                 probe.setLetterSpacing(getLetterSpacing());
                 probe.setTextSize(max);
-                String text = probeText != null ? probeText : String.valueOf(getText());
-                float need = probe.measureText(text) + reserve + getPaddingLeft() + getPaddingRight();
-                if (need > avail) size = max * avail / need;
+                // Reserve is real pixels (the AM/PM label), so the font shrinks to fit the room left after it.
+                float textW = probe.measureText(String.valueOf(getText()));
+                if (probeText != null) textW = Math.max(textW, probe.measureText(probeText));
+                float room = avail - reserve - getPaddingLeft() - getPaddingRight();
+                if (textW > room) size = max * Math.max(room, 1f) / textW;
             }
             int hAvail = MeasureSpec.getSize(h);
             if (heightShare > 0 && MeasureSpec.getMode(h) != MeasureSpec.UNSPECIFIED && hAvail > 0) {
