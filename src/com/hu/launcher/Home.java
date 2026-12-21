@@ -334,6 +334,7 @@ public class Home extends Activity implements MediaListener.Listener, Apps.Liste
         night.root.setVisibility(View.VISIBLE);
         // Hide the status bar and dim the nav bar icons (hiding the nav bar would eat the wake tap).
         getWindow().getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_FULLSCREEN | View.SYSTEM_UI_FLAG_LOW_PROFILE);
+        setNightBacklight(true);
         night.root.animate().alpha(1f).setDuration(700).withEndAction(() -> {
             if (!night.showing()) return;
             page.setVisibility(View.INVISIBLE);
@@ -349,12 +350,23 @@ public class Home extends Activity implements MediaListener.Listener, Apps.Liste
         night.root.animate().cancel();
         night.root.setVisibility(View.GONE);
         getWindow().getDecorView().setSystemUiVisibility(0);
+        setNightBacklight(false);
         page.setVisibility(View.VISIBLE);
         backdrop.setVisibility(View.VISIBLE);
         scrim.setVisibility(View.VISIBLE);
         Keeper.setQuiet(false);
         if (resumed) music.start();
         scheduleNight();
+    }
+
+    /**
+     * Lowest backlight for this window only, while the night screen is up: an LCD's black glows with
+     * the backlight. 1%, not 0, which can switch some panels off. Units may ignore it.
+     */
+    private void setNightBacklight(boolean low) {
+        android.view.WindowManager.LayoutParams lp = getWindow().getAttributes();
+        lp.screenBrightness = low ? 0.01f : android.view.WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE;
+        getWindow().setAttributes(lp);
     }
 
     @Override public void onArtChanged(Bitmap blurred, int accent) {

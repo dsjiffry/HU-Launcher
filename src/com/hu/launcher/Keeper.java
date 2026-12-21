@@ -66,6 +66,7 @@ final class Keeper {
     static String add(Context c, String pkg) {
         if (pkg == null || !PKG.matcher(pkg).matches() || pkg.length() > 150) return "not a package name";
         if (pkg.equals(c.getPackageName()) || NEVER.contains(pkg)) return "protected system app";
+        if (pkg.equals(MediaListener.SPOTIFY) && SpotifyKeeper.enabled(c)) return "Spotify is kept ready";
         PackageManager pm = c.getPackageManager();
         try {
             ApplicationInfo ai = pm.getApplicationInfo(pkg, 0);

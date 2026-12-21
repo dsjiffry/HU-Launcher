@@ -495,6 +495,7 @@ public class Monitor extends Activity {
         final List<AppUse> targets = new ArrayList<>();
         for (AppUse a : apps) {
             if (a.stopped || a.system || a.pkg.equals(getPackageName()) || a.pkg.equals(playing)) continue;
+            if (a.pkg.equals(MediaListener.SPOTIFY) && SpotifyKeeper.enabled(this)) continue; // kept ready, even paused
             targets.add(a);
         }
         if (targets.isEmpty()) { Toast.makeText(this, "Nothing to stop", Toast.LENGTH_SHORT).show(); return; }

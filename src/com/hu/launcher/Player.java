@@ -4,40 +4,57 @@ import android.app.PendingIntent;
 import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
-import android.content.pm.ResolveInfo;
 import android.media.AudioManager;
 import android.media.MediaMetadata;
 import android.media.browse.MediaBrowser;
 import android.media.session.MediaController;
-import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.SystemClock;
-import android.service.media.MediaBrowserService;
 import android.view.KeyEvent;
-
-import java.util.List;
 
 /** Transport actions. Works even without notification access (falls back to media keys). */
 final class Player {
     static void playPause(Context c) {
         MediaController mc = MediaListener.controller(c);
-        if (mc != null) {
-            if (MediaListener.isPlaying(mc.getPlaybackState())) mc.getTransportControls().pause();
-            else mc.getTransportControls().play();
-        } else if (!resumeSpotify(c)) {
+        if (mc != null && MediaListener.isPlaying(mc.getPlaybackState())) {
+            stopResume();
+            mc.getTransportControls().pause();
+        } else if (mc != null && (MediaListener.SPOTIFY.equals(mc.getPackageName()) || hasTitle(mc))) {
+            stopResume();
+            mc.getTransportControls().play();
+        } else if (mc == null && musicActive(c)) { // no notification access, something is playing
+            stopResume();
             key(c, KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE);
+        } else if (!resumeSpotify(c)) { // nothing to resume but Spotify (dead, or no session)
+            if (mc != null) mc.getTransportControls().play(); else key(c, KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE);
         }
     }
 
     static void next(Context c) {
+        stopResume();
         MediaController mc = MediaListener.controller(c);
         if (mc != null) mc.getTransportControls().skipToNext(); else key(c, KeyEvent.KEYCODE_MEDIA_NEXT);
     }
 
     static void prev(Context c) {
+        stopResume();
         MediaController mc = MediaListener.controller(c);
         if (mc != null) mc.getTransportControls().skipToPrevious(); else key(c, KeyEvent.KEYCODE_MEDIA_PREVIOUS);
+    }
+
+    static boolean hasSpotify(Context c) {
+        return c.getPackageManager().getLaunchIntentForPackage(MediaListener.SPOTIFY) != null;
+    }
+
+    private static boolean hasTitle(MediaController mc) {
+        MediaMetadata md = mc.getMetadata();
+        String t = md == null ? null : md.getString(MediaMetadata.METADATA_KEY_TITLE);
+        return t != null && !t.isEmpty();
+    }
+
+    private static boolean musicActive(Context c) {
+        return ((AudioManager) c.getSystemService(Context.AUDIO_SERVICE)).isMusicActive();
     }
 
     /** Opens the player app; for Spotify, then taps its mini-player to reach Now Playing. */
@@ -75,42 +92,98 @@ final class Player {
         am.dispatchMediaKeyEvent(new KeyEvent(now, now, KeyEvent.ACTION_UP, code, 0));
     }
 
-    /**
-     * No live session (e.g. Spotify was killed): bind Spotify's MediaBrowserService - the same
-     * route the system's resume card uses - and send play through the session it returns.
-     */
+    // ---- starting Spotify from cold ------------------------------------------------------------
+
+    private static final Handler H = new Handler(Looper.getMainLooper());
+    private static Resume resume; // the attempt in progress, if any
+
+    private static void stopResume() { if (resume != null) resume.end(); }
+
     private static boolean resumeSpotify(Context ctx) {
-        final Context c = ctx.getApplicationContext();
-        List<ResolveInfo> found = c.getPackageManager().queryIntentServices(
-                new Intent(MediaBrowserService.SERVICE_INTERFACE).setPackage(MediaListener.SPOTIFY), 0);
-        if (found == null || found.isEmpty()) return false;
-        ComponentName svc = new ComponentName(MediaListener.SPOTIFY, found.get(0).serviceInfo.name);
-        Bundle hints = new Bundle();
-        hints.putBoolean(MediaBrowserService.BrowserRoot.EXTRA_RECENT, true);
-        final Handler h = new Handler(Looper.getMainLooper());
-        final MediaBrowser[] b = new MediaBrowser[1];
-        final boolean[] done = new boolean[1];
-        final Runnable fallback = () -> {
-            if (done[0]) return;
-            done[0] = true;
-            try { b[0].disconnect(); } catch (RuntimeException ignored) { }
-            key(c, KeyEvent.KEYCODE_MEDIA_PLAY);
-        };
-        b[0] = new MediaBrowser(c, svc, new MediaBrowser.ConnectionCallback() {
-            @Override public void onConnected() {
-                if (done[0]) return;
-                done[0] = true;
-                MediaController.TransportControls t = new MediaController(c, b[0].getSessionToken()).getTransportControls();
-                t.prepare();
-                t.play();
-                h.postDelayed(() -> { try { b[0].disconnect(); } catch (RuntimeException ignored) { } }, 15000);
-            }
-            @Override public void onConnectionFailed() { fallback.run(); }
-            @Override public void onConnectionSuspended() { fallback.run(); }
-        }, hints);
-        try { b[0].connect(); } catch (RuntimeException e) { return false; }
-        h.postDelayed(fallback, 3000);
+        Context c = ctx.getApplicationContext();
+        if (!hasSpotify(c)) return false;
+        if (resume == null) (resume = new Resume(c)).start(); // extra taps while it loads are ignored
         return true;
+    }
+
+    /**
+     * Spotify was killed or has no session. Each step runs only if the one before didn't get music
+     * going: 1. bind its MediaBrowserService (the route Android Auto uses) and send play;
+     * 2. after 4 s, or at once if it refuses us, a media button aimed at Spotify alone;
+     * 3. after 5 s more, open Spotify (only if home is still in front) and press play again.
+     * Checks once a second, and only while an attempt is running.
+     */
+    private static final class Resume implements Runnable {
+        private final Context c;
+        private MediaBrowser browser;
+        private MediaController session;
+        private int secs, buttonAt = -1, openedAt = -1;
+
+        Resume(Context c) { this.c = c; }
+
+        void start() {
+            ComponentName svc = SpotifyKeeper.mediaService(c);
+            H.postDelayed(this, 1000);
+            if (svc == null) { button(); return; }
+            try {
+                browser = new MediaBrowser(c, svc, new MediaBrowser.ConnectionCallback() {
+                    @Override public void onConnected() {
+                        if (resume != Resume.this) return;
+                        session = new MediaController(c, browser.getSessionToken());
+                        session.getTransportControls().prepare();
+                        session.getTransportControls().play();
+                    }
+                    @Override public void onConnectionFailed() { if (resume == Resume.this && buttonAt < 0) button(); }
+                }, null);
+                browser.connect();
+            } catch (RuntimeException e) {
+                button();
+            }
+        }
+
+        @Override public void run() {
+            secs++;
+            MediaController live = MediaListener.controller(c);
+            boolean playing = musicActive(c)
+                    || (session != null && MediaListener.isPlaying(session.getPlaybackState()))
+                    || (live != null && MediaListener.SPOTIFY.equals(live.getPackageName())
+                            && MediaListener.isPlaying(live.getPlaybackState()));
+            if (playing) { end(); return; }
+            if (buttonAt < 0) {
+                if (secs >= 4) button();
+            } else if (openedAt < 0) {
+                if (secs - buttonAt >= 5) {
+                    // The user has moved on to another app: don't jump in front of it.
+                    if (MediaListener.listener == null || !launch(c, MediaListener.SPOTIFY)) { end(); return; }
+                    openedAt = secs;
+                }
+            } else if (secs - openedAt == 4) {
+                button();
+            } else if (secs - openedAt >= 8) {
+                end();
+                return;
+            }
+            H.postDelayed(this, 1000);
+        }
+
+        /** A play key delivered to Spotify's own receiver, which starts its process if need be. */
+        private void button() {
+            buttonAt = secs;
+            long now = SystemClock.uptimeMillis();
+            for (int action : new int[]{KeyEvent.ACTION_DOWN, KeyEvent.ACTION_UP}) {
+                c.sendBroadcast(new Intent(Intent.ACTION_MEDIA_BUTTON).setPackage(MediaListener.SPOTIFY)
+                        .addFlags(Intent.FLAG_INCLUDE_STOPPED_PACKAGES | Intent.FLAG_RECEIVER_FOREGROUND)
+                        .putExtra(Intent.EXTRA_KEY_EVENT,
+                                new KeyEvent(now, now, action, KeyEvent.KEYCODE_MEDIA_PLAY, 0)));
+            }
+        }
+
+        void end() {
+            H.removeCallbacks(this);
+            if (resume == this) resume = null;
+            MediaBrowser b = browser;
+            if (b != null) H.postDelayed(() -> { try { b.disconnect(); } catch (RuntimeException ignored) { } }, 5000);
+        }
     }
 
     private Player() { }

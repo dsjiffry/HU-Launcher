@@ -26,7 +26,7 @@ final class SpotifyKeeper {
     private static final Handler H = new Handler(Looper.getMainLooper());
     private static Context app;
     private static boolean bound;
-    private static long lastBind;
+    private static long connectedAt;
     private static int failures;
     private static String state = "off";
 
@@ -34,7 +34,7 @@ final class SpotifyKeeper {
 
     static void setEnabled(Context c, boolean on) {
         c.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putBoolean("keep", on).apply();
-        if (on) ensure(c); else stop();
+        if (on) { Keeper.remove(c, MediaListener.SPOTIFY); ensure(c); } else stop();
     }
 
     /** One-line status for the menu / PC link. */
@@ -42,12 +42,16 @@ final class SpotifyKeeper {
 
     private static final ServiceConnection CONN = new ServiceConnection() {
         @Override public void onServiceConnected(ComponentName n, IBinder b) {
-            failures = 0;
+            connectedAt = SystemClock.uptimeMillis();
             state = "running";
         }
         @Override public void onServiceDisconnected(ComponentName n) {
-            // Spotify's process died: the binding stays, and Android restarts it for us.
+            // Spotify's process died. Don't count on Android reviving the old binding: make a new one.
+            // A connection that lasted over a minute starts the backoff afresh.
+            if (SystemClock.uptimeMillis() - connectedAt > 60_000) failures = 0;
             state = "restarting";
+            unbind();
+            retry();
         }
         @Override public void onBindingDied(ComponentName n) { // updated, disabled or force-stopped
             state = "reconnecting";
@@ -86,7 +90,6 @@ final class SpotifyKeeper {
         } catch (RuntimeException e) {
             bound = false;
         }
-        lastBind = SystemClock.uptimeMillis();
         if (!bound) { state = "Spotify is disabled or blocked"; retry(); }
         else if (!"running".equals(state)) state = "starting";
     }

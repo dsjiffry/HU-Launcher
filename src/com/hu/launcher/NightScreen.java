@@ -70,6 +70,7 @@ final class NightScreen {
     private final Context ctx;
     private final LinearLayout content, musicRow;
     private final ImageView art, playBtn;
+    private final View below;
     private final TextView title, artist;
     private String artKey = "";
 
@@ -87,7 +88,11 @@ final class NightScreen {
         content.setLayerType(View.LAYER_TYPE_HARDWARE, null); // fading a layer is cheap
 
         boolean is24 = android.text.format.DateFormat.is24HourFormat(c);
-        TextClock time = new Home.FitClock(c, 140, 0);
+        android.util.DisplayMetrics dm = c.getResources().getDisplayMetrics();
+        int wDp = Math.round(dm.widthPixels / dm.density);
+        // Short screens shrink everything a little; the buttons never go below 96dp tall.
+        float k = Math.max(0.7f, Math.min(1f, dm.heightPixels / dm.density / 470f));
+        TextClock time = new Home.FitClock(c, 140 * k, 0);
         time.setFormat12Hour("h:mm");
         time.setFormat24Hour("HH:mm");
         time.setTextColor(0xFFD8D8D8);
@@ -95,6 +100,7 @@ final class NightScreen {
         time.setIncludeFontPadding(false);
         time.setSingleLine(true);
         time.setGravity(Gravity.CENTER);
+        content.addView(Ui.space(c), new LinearLayout.LayoutParams(0, 0, 1)); // centres the rest
         content.addView(time, Ui.lp(-2, -2));
 
         TextClock date = new TextClock(c);
@@ -109,47 +115,72 @@ final class NightScreen {
         dl.topMargin = Ui.dp(4);
         content.addView(date, dl);
 
-        // Music: small art, title/artist, and three big but quiet buttons (no filled circles).
+        // Music: small art and title/artist, then a strip of three wide buttons. The whole block
+        // swallows taps, so a near-miss on a button never wakes the screen.
         musicRow = new LinearLayout(c);
-        musicRow.setGravity(Gravity.CENTER_VERTICAL);
+        musicRow.setOrientation(LinearLayout.VERTICAL);
+        musicRow.setGravity(Gravity.CENTER_HORIZONTAL);
+        musicRow.setPadding(0, Ui.dp(14 * k), 0, Ui.dp(16 * k));
+        musicRow.setClickable(true);
+
+        LinearLayout track = new LinearLayout(c);
+        track.setGravity(Gravity.CENTER_VERTICAL);
         FrameLayout artBox = new FrameLayout(c);
         Ui.clipRound(artBox, 14);
         art = new ImageView(c);
         art.setScaleType(ImageView.ScaleType.CENTER_CROP);
         artBox.addView(art, new FrameLayout.LayoutParams(-1, -1));
-        musicRow.addView(artBox, Ui.lp(Ui.dp(88), Ui.dp(88)));
+        track.addView(artBox, Ui.lp(Ui.dp(72 * k), Ui.dp(72 * k)));
 
         LinearLayout info = new LinearLayout(c);
         info.setOrientation(LinearLayout.VERTICAL);
-        info.setPadding(Ui.dp(18), 0, Ui.dp(12), 0);
+        info.setPadding(Ui.dp(18), 0, 0, 0);
         title = Ui.line(c, 22, 0xFFD0D0D0, Ui.MEDIUM);
         artist = Ui.line(c, 18, 0xFF8C8C8C, Ui.REGULAR);
-        info.addView(title);
-        LinearLayout.LayoutParams al = Ui.lp(-1, -2);
+        int textMax = Ui.dp(Math.min(720, wDp - 32) - 72 * k - 18);
+        title.setMaxWidth(textMax);
+        artist.setMaxWidth(textMax);
+        info.addView(title, Ui.lp(-2, -2));
+        LinearLayout.LayoutParams al = Ui.lp(-2, -2);
         al.topMargin = Ui.dp(6);
         info.addView(artist, al);
-        musicRow.addView(info, new LinearLayout.LayoutParams(0, -2, 1));
+        track.addView(info, Ui.lp(-2, -2));
+        musicRow.addView(track, Ui.lp(-2, -2));
 
-        ImageView prev = Ui.roundIconButton(c, R.drawable.ic_prev, 0x00000000, 0xFFA0A0A0, 38, 84);
-        playBtn = Ui.roundIconButton(c, R.drawable.ic_play, 0x00000000, 0xFFD0D0D0, 46, 92);
-        ImageView next = Ui.roundIconButton(c, R.drawable.ic_next, 0x00000000, 0xFFA0A0A0, 38, 84);
-        prev.setContentDescription("Previous");
-        playBtn.setContentDescription("Play or pause");
-        next.setContentDescription("Next");
+        int btnH = Math.max(96, Math.round(112 * k));
+        LinearLayout buttons = new LinearLayout(c);
+        ImageView prev = button(c, R.drawable.ic_prev, 0xFFA0A0A0, 72, btnH, "Previous");
+        playBtn = button(c, R.drawable.ic_play, 0xFFD0D0D0, 84, btnH, "Play or pause");
+        ImageView next = button(c, R.drawable.ic_next, 0xFFA0A0A0, 72, btnH, "Next");
         prev.setOnClickListener(v -> { Player.prev(ctx); soon(); });
         playBtn.setOnClickListener(v -> { Player.playPause(ctx); soon(); });
         next.setOnClickListener(v -> { Player.next(ctx); soon(); });
-        musicRow.addView(prev, Ui.lp(Ui.dp(84), Ui.dp(84)));
-        LinearLayout.LayoutParams pl = Ui.lp(Ui.dp(92), Ui.dp(92));
-        pl.leftMargin = pl.rightMargin = Ui.dp(12);
-        musicRow.addView(playBtn, pl);
-        musicRow.addView(next, Ui.lp(Ui.dp(84), Ui.dp(84)));
-        LinearLayout.LayoutParams ml = Ui.lp(Math.min(Ui.dp(680), c.getResources().getDisplayMetrics().widthPixels - Ui.dp(48)), Ui.dp(96));
-        ml.topMargin = Ui.dp(28);
+        buttons.addView(prev, Ui.weight(1));
+        buttons.addView(playBtn, Ui.weight(1));
+        buttons.addView(next, Ui.weight(1));
+        LinearLayout.LayoutParams bl = Ui.lp(Ui.dp(Math.min(720, wDp - 32)), Ui.dp(btnH));
+        bl.topMargin = Ui.dp(8 * k);
+        musicRow.addView(buttons, bl);
+
+        LinearLayout.LayoutParams ml = Ui.lp(-1, -2);
+        ml.topMargin = Ui.dp(8 * k);
         content.addView(musicRow, ml);
 
-        FrameLayout.LayoutParams cl = new FrameLayout.LayoutParams(-2, -2, Gravity.CENTER);
-        root.addView(content, cl);
+        below = Ui.space(c); // under the buttons: swallows taps too while music shows
+        below.setClickable(true);
+        content.addView(below, new LinearLayout.LayoutParams(-1, 0, 1));
+
+        root.addView(content, new FrameLayout.LayoutParams(-1, -1));
+    }
+
+    /** A wide, invisible touch target with a large glyph in the middle. */
+    private static ImageView button(Context c, int res, int tint, int iconDp, int heightDp, String label) {
+        ImageView v = Ui.icon(c, res, tint); // FIT_CENTER: scales the 24dp vector up to the padded box
+        int pad = Ui.dp((heightDp - iconDp) / 2f);
+        v.setPadding(0, pad, 0, pad);
+        v.setBackground(Ui.button(0x00000000, 24));
+        v.setContentDescription(label);
+        return v;
     }
 
     boolean showing() { return root.getVisibility() == View.VISIBLE; }
@@ -163,10 +194,23 @@ final class NightScreen {
         MediaMetadata md = mc == null ? null : mc.getMetadata();
         String t = md == null ? null : md.getString(MediaMetadata.METADATA_KEY_TITLE);
         if (t == null || t.isEmpty()) {
+            if (Player.hasSpotify(ctx)) { // keep the buttons, so play can start Spotify
+                musicRow.setVisibility(View.VISIBLE);
+                below.setVisibility(View.VISIBLE);
+                title.setText("Nothing playing");
+                artist.setText("Tap play to resume");
+                playBtn.setImageResource(mc != null && MediaListener.isPlaying(mc.getPlaybackState())
+                        ? R.drawable.ic_pause : R.drawable.ic_play);
+                ((View) art.getParent()).setVisibility(View.GONE);
+                artKey = "";
+                return;
+            }
             musicRow.setVisibility(View.INVISIBLE); // nothing playing: just the clock
+            below.setVisibility(View.INVISIBLE);
             return;
         }
         musicRow.setVisibility(View.VISIBLE);
+        below.setVisibility(View.VISIBLE);
         String a = md.getString(MediaMetadata.METADATA_KEY_ARTIST);
         if (a == null) a = md.getString(MediaMetadata.METADATA_KEY_ALBUM);
         title.setText(t);
